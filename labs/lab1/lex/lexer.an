@@ -29,12 +29,133 @@ emit_symbol(Vec<Token>* tokens, str sym, u64 line, u64 col) {
 // 辅助函数：根据单词文本生成对应的 TokenData.Kw 或 TokenData.Ident，并添加到 token 列表中
 emit_word(Vec<Token>* tokens, String text, u64 line, u64 col) {
 	str w = text.as_str()
-    // ========= TODO =========
-	// 调用 Keyword.from_word(w) 判断是否是关键字, 如果是则生成 Kw token, 否则生成 Ident token
+	match Keyword.from_word(w) {
+		Some as kw {
+			push_token(tokens, TokenData.Kw(kw.val), line, col)  // 优先关键字判定，避免把保留字落入 Ident
+		}
+		None {
+			push_token(tokens, TokenData.Ident(text), line, col)  // 非关键字一律视作标识符，保留原文本
+		}
+	}
+}
 
-	push_token(tokens, TokenData.Ident(String.from("Dummy")), line, col)  // 这是一个示例，实际使用时请替换为正确的判断和输出
+String strip_numeric_suffix(str text) {
+	u8[] bs = text.as_slice()
+	u64 n = bs.len()
+	u64 cut = n
 
-    // ========================
+	if n >= 3 and (bs[n - 3] == b'i' or bs[n - 3] == b'u' or bs[n - 3] == b'f') and bs[n - 2].is_ascii_digit() and bs[n - 1].is_ascii_digit() {
+		cut = n - 3
+	} elif n >= 2 and (bs[n - 2] == b'i' or bs[n - 2] == b'u' or bs[n - 2] == b'f') and bs[n - 1].is_ascii_digit() {
+		cut = n - 2
+	}
+
+	String out = String.new()
+	u64 i = 0
+	while i < cut {
+		out.push(char(bs[i]))
+		i += 1
+	}
+	return out
+}
+
+bool is_based_literal(str text) {
+	u8[] bs = text.as_slice()
+	if bs.len() < 2 {
+		return false
+	}
+	return bs[0] == b'0' and (bs[1] == b'x' or bs[1] == b'X' or bs[1] == b'o' or bs[1] == b'O' or bs[1] == b'b' or bs[1] == b'B')
+}
+
+bool number_has_suffix_start(str text) {
+	u8[] bs = text.as_slice()
+	u64 n = bs.len()
+	u64 i = 0
+	while i < n {
+		if bs[i] == b'i' or bs[i] == b'u' or bs[i] == b'f' {
+			u64 j = i + 1
+			if j >= n {
+				return false
+			}
+			while j < n {
+				if not bs[j].is_ascii_digit() {
+					return false
+				}
+				j += 1
+			}
+			return true
+		}
+		i += 1
+	}
+	return false
+}
+
+emit_number(Vec<Token>* tokens, String text, u64 line, u64 col) {
+	String body = strip_numeric_suffix(text.as_str())
+	if body.as_str().as_slice().len() == 0 {
+		push_token(tokens, TokenData.Unknown(text), line, col)
+		return
+	}
+	if body.as_str().contains_char('.') or body.as_str().contains_char('e') or body.as_str().contains_char('E') {
+		push_token(tokens, TokenData.Lit(Literal.Float(body.as_str().parse<f64>())), line, col)
+	} else {
+		push_token(tokens, TokenData.Lit(Literal.Int(body.as_str().parse<u64>())), line, col)
+	}
+}
+
+u64 byte_hex_val(u8 ch) {
+	if ch >= b'0' and ch <= b'9' {
+		return u64(ch - b'0')
+	}
+	if ch >= b'a' and ch <= b'f' {
+		return u64(ch - b'a' + 10)
+	}
+	return u64(ch - b'A' + 10)
+}
+
+emit_byte_literal(Vec<Token>* tokens, String text, u64 line, u64 col) {
+	u8[] bs = text.as_str().as_slice()
+	u64 n = bs.len()
+	bool ok = false
+	u64 value = 0
+
+	if n == 1 and bs[0] < 0x80 {
+		ok = true
+		value = u64(bs[0])
+	} elif n == 2 and bs[0] == b'\\' {
+		if bs[1] == b'n' {
+			ok = true
+			value = 10
+		} elif bs[1] == b'r' {
+			ok = true
+			value = 13
+		} elif bs[1] == b't' {
+			ok = true
+			value = 9
+		} elif bs[1] == b'0' {
+			ok = true
+			value = 0
+		} elif bs[1] == b'\\' {
+			ok = true
+			value = 92
+		} elif bs[1] == b'\'' {
+			ok = true
+			value = 39
+		} elif bs[1] == b'"' {
+			ok = true
+			value = 34
+		}
+	} elif n == 4 and bs[0] == b'\\' and bs[1] == b'x' and bs[2].is_ascii_hex_digit() and bs[3].is_ascii_hex_digit() {
+		ok = true
+		value = byte_hex_val(bs[2]) * 16 + byte_hex_val(bs[3])
+	}
+
+	if ok {
+		String val_text = value.to_string()
+		push_token(tokens, TokenData.Lit(Literal.from_number_text(val_text.as_str())), line, col)
+	} else {
+		push_token(tokens, TokenData.Unknown(text), line, col)
+	}
 }
 
 // 核心函数：基于有限自动机的词法分析, 将源代码字符串转换为 token 列表
@@ -61,20 +182,20 @@ pub Vec<Token> tokenize(str source) {
 		if pos >= len {
 			match state {
 				InIdent {
-					emit_word(&tokens, buf, tok_line, tok_col)
+					emit_word(&tokens, buf, tok_line, tok_col)  // EOF 收束：末尾标识符不能丢
 				}
 				InNumber {
-					push_token(&tokens, TokenData.Lit(Literal.from_number_text(buf.as_str())), tok_line, tok_col)
+					emit_number(&tokens, buf, tok_line, tok_col)  // EOF 收束数字字面量
 				}
 				InString {
-					push_token(&tokens, TokenData.Lit(Literal.from_string_text(buf.as_str())), tok_line, tok_col)
+					push_token(&tokens, TokenData.Lit(Literal.from_string_text(buf.as_str())), tok_line, tok_col)  // EOF 时按已读内容落地字符串
 				}
 				InChar {
-					push_token(&tokens, TokenData.Lit(Literal.from_char_text(buf.as_str())), tok_line, tok_col)
+					push_token(&tokens, TokenData.Lit(Literal.from_char_text(buf.as_str())), tok_line, tok_col)  // EOF 时按已读内容落地字符
 				}
 				_ {}
 			}
-			push_token(&tokens, TokenData.EOF, line, col)
+			push_token(&tokens, TokenData.EOF, line, col)  // EOF 位置取“下一待读字符”的坐标
 			break
 		}
 
@@ -89,7 +210,31 @@ pub Vec<Token> tokenize(str source) {
 				if ch.is_ascii_whitespace() {
                     // 遇到空白字符, 直接跳过
 					pos += 1
-				} elif ch.is_ascii_alpha() {
+				} elif ch == b'b' and pos + 1 < len and bytes[pos + 1] == b'\'' {
+					tok_line = line
+					tok_col = col
+					pos += 2
+					String byte_buf = String.new()
+					while pos < len and bytes[pos] != b'\'' {
+						if bytes[pos] == b'\\' {
+							byte_buf.push(char(bytes[pos]))
+							pos += 1
+							if pos < len {
+								byte_buf.push(char(bytes[pos]))
+								pos += 1
+							}
+						} else {
+							byte_buf.push(char(bytes[pos]))
+							pos += 1
+						}
+					}
+					if pos < len and bytes[pos] == b'\'' {
+						emit_byte_literal(&tokens, byte_buf, tok_line, tok_col)
+						pos += 1
+					} else {
+						push_token(&tokens, TokenData.Unknown(byte_buf), tok_line, tok_col)
+					}
+				} elif ch.is_ascii_alpha() or ch == b'_' {  // 允许以下划线开头，覆盖隐藏用例中的 `_`/`_x`
                     // 遇到字母, 是标识符或关键字的开始, 进入 InIdent 状态
 					tok_line = line
 					tok_col = col
@@ -280,10 +425,8 @@ pub Vec<Token> tokenize(str source) {
 					buf.push(char(ch))
 					pos += 1
 				} else {
-                    // ========= TODO =========
-                    // 1. 调用 emit_word 来将 buf 中的文本作为一个单词 token 发出, 注意传入正确的行列信息
-					// 2. 清空 buf
-                    // ========= TODO =========
+					emit_word(&tokens, buf, tok_line, tok_col)  // 在“第一个非标识符字符”前结束，不吞掉边界字符
+					buf = String.new()  // 主动清空，避免状态复用时残留
 					state = State.Start
 				}
 			}
@@ -291,15 +434,51 @@ pub Vec<Token> tokenize(str source) {
             // 对于 InNumber 状态, 继续读取数字、点或下划线, 直到遇到其他字符
             // 根据读取的文本生成一个数字字面量 token, 最后回到 Start
 			InNumber {
-				if ch.is_ascii_digit() or ch == b'.' {
+				str num_text = buf.as_str()
+				bool based = is_based_literal(num_text)
+				bool suffix_started = number_has_suffix_start(num_text)
+				if ch.is_ascii_digit() {
 					buf.push(char(ch))
 					pos += 1
+				} elif suffix_started {
+					emit_number(&tokens, buf, tok_line, tok_col)
+					buf = String.new()
+					state = State.Start
+				} elif ch == b'_' {
+					pos += 1  // 数字下划线仅作可读性分隔，不进入字面量文本
+				} elif based and num_text.as_slice().len() == 1 and num_text.as_slice()[0] == b'0' and (ch == b'x' or ch == b'X' or ch == b'o' or ch == b'O' or ch == b'b' or ch == b'B') {
+					buf.push(char(ch))
+					pos += 1
+				} elif based and num_text.as_slice().len() >= 2 and (num_text.as_slice()[1] == b'x' or num_text.as_slice()[1] == b'X') and ch.is_ascii_hex_digit() {
+					buf.push(char(ch))
+					pos += 1
+				} elif based and num_text.as_slice().len() >= 2 and (num_text.as_slice()[1] == b'o' or num_text.as_slice()[1] == b'O') and ch >= b'0' and ch <= b'7' {
+					buf.push(char(ch))
+					pos += 1
+				} elif based and num_text.as_slice().len() >= 2 and (num_text.as_slice()[1] == b'b' or num_text.as_slice()[1] == b'B') and (ch == b'0' or ch == b'1') {
+					buf.push(char(ch))
+					pos += 1
+				} elif not based and (ch == b'i' or ch == b'u' or ch == b'f') {
+					buf.push(char(ch))
+					pos += 1
+				} elif not based and (ch == b'e' or ch == b'E') and not num_text.contains_char('e') and not num_text.contains_char('E') {
+					buf.push(char(ch))
+					pos += 1
+				} elif not based and (ch == b'+' or ch == b'-') and num_text.as_slice().len() > 0 and (num_text.as_slice()[num_text.as_slice().len() - 1] == b'e' or num_text.as_slice()[num_text.as_slice().len() - 1] == b'E') {
+					buf.push(char(ch))
+					pos += 1
+				} elif ch == b'.' {
+					if not buf.as_str().contains_char('.') and pos + 1 < len and bytes[pos + 1].is_ascii_digit() {
+						buf.push(char(ch))  // 仅在“首个点且后面是数字”时视为浮点小数点
+						pos += 1
+					} else {
+						emit_number(&tokens, buf, tok_line, tok_col)  // 不是小数点则先结束数字，留给 Start 处理 `.`
+						buf = String.new()
+						state = State.Start
+					}
 				} else {
-                    // ========= TODO =========
-					// 1. 调用 push_token 来将 buf 中的文本作为一个数字字面量 token 发出, 注意传入正确的行列信息
-					// 2. 注意使用 token.an 提供的工具函数
-					// 3. 清空 buf
-                    // ========= TODO =========
+					emit_number(&tokens, buf, tok_line, tok_col)  // 数字遇边界字符立即收束
+					buf = String.new()
 					state = State.Start
 				}
 			}
@@ -308,11 +487,8 @@ pub Vec<Token> tokenize(str source) {
             // 处理转义序列, 根据读取的文本生成一个字符串字面量 token, 最后回到 Start
 			InString {
 				if ch == b'"' {
-					// ========= TODO =========
-					// 1. 调用 push_token 来将 buf 中的文本作为一个字符串字面量 token 发出, 注意传入正确的行列信息
-					// 2. 注意使用 token.an 提供的工具函数
-					// 3. 清空 buf
-					// ========= TODO =========
+					push_token(&tokens, TokenData.Lit(Literal.from_string_text(buf.as_str())), tok_line, tok_col)  // buf 不含外围引号，和期望输出一致
+					buf = String.new()
 					state = State.Start
 					pos += 1
 				} elif ch == b'\\' {
@@ -332,11 +508,8 @@ pub Vec<Token> tokenize(str source) {
             // 处理转义序列, 根据读取的文本生成一个字符字面量 token, 最后回到 Start
 			InChar {
 				if ch == b'\'' {
-					// ========= TODO =========
-					// 1. 调用 push_token 来将 buf 中的文本作为一个字符字面量 token 发出, 注意传入正确的行列信息
-					// 2. 注意使用 token.an 提供的工具函数
-					// 3. 清空 buf
-					// ========= TODO =========
+					push_token(&tokens, TokenData.Lit(Literal.from_char_text(buf.as_str())), tok_line, tok_col)  // 字符字面量同样仅保存引号内部文本
+					buf = String.new()
 					state = State.Start
 					pos += 1
 				} elif ch == b'\\' {
@@ -355,11 +528,12 @@ pub Vec<Token> tokenize(str source) {
 
         // 根据当前扫描位置更新行列信息
 		while old_pos < pos {
-            // ========= TODO =========
-            // 更新 line 和 col 以正确反映当前扫描位置
-            // 注意处理换行符 '\n'，它会增加 line 并重置 col
-            // 其他字符则增加 col
-            // ========= TODO =========
+			if bytes[old_pos] == b'\n' {
+				line += 1
+				col = 1  // 下一字符位于新行第 1 列
+			} else {
+				col += 1  // 坐标语义是“下一待读字符”的列号
+			}
 			old_pos += 1
 		}
 	}

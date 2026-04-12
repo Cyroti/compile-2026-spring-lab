@@ -1,0 +1,21 @@
+本次作业是编写词法分析器，代码仓库位置：https://gitee.com/fdu-ssr/compile-2026-spring-lab
+
+在该仓库中，所有的实验内容都在labs/lab1
+
+docs描述了作业的详细要求
+lex是词法分析器代码
+test_cases是测试用例
+test_results是测试结果
+如果是需要vs code高亮yian代码，可以安装ide-support目录下面的语法插件，我已经安装了。
+
+ 
+
+补充：易安语法主页https://yian-lang.net  
+
+
+其他你需要知道的东西，因为yian-lang是用python作为编译器的，我使用conda提供环境
+具体而言需要`source ~/conda_bash.bash && conda activate compile` 来启动该环境
+这就适配了requirements.txt中的python环境要求。
+还有就是本次作业的要求还有几个隐藏的测试用例，你需要应对可能存在的corner case.
+现在你作为编译器前端专家，开始为yian这门语言的lexer进行开发吧。全流程自主迭代验证。
+你需要仔细理解本项目的代码文件，清楚知道yian的语法。
