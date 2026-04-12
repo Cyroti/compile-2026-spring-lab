@@ -1,0 +1,108 @@
+编译课程仓库（单分支 master）备忘
+================================
+
+仓库约定
+--------
+- origin: 自己的 fork（可 push）
+- upstream: 老师原仓库（只用于拉取更新）
+- 本地只使用 master 分支
+
+当前已确认
+--------
+- 本地分支: master
+- 远程分支: origin/master, upstream/master
+
+一、一次性安全设置（推荐）
+----------------------
+1) 禁止误推 upstream（强烈推荐）
+   git remote set-url --push upstream DISABLED
+
+2) 确认远程
+   git remote -vv
+
+3) 默认 push 到 origin
+   git config --global remote.pushDefault origin
+
+
+二、最常用：同步老师更新（无本地改动时）
+-------------------------------
+按顺序执行：
+
+git fetch upstream
+git checkout master
+git merge --ff-only upstream/master
+git push origin master
+
+说明：
+- --ff-only 可以保证历史干净，不产生额外 merge commit。
+
+
+三、如果你本地有改动再同步 upstream
+-----------------------------
+方案 A（推荐，先提交再同步）：
+
+# 1) 先保存自己的工作
+git add .
+git commit -m "wip: local progress"
+
+# 2) 同步老师更新
+git fetch upstream
+git checkout master
+git rebase upstream/master
+
+# 3) 推送到自己的远程
+git push origin master
+
+
+方案 B（不想立刻提交，临时暂存）：
+
+git stash push -m "temp-before-sync"
+git fetch upstream
+git checkout master
+git merge --ff-only upstream/master
+git stash pop
+# 如果有冲突，手动解决后再 add/commit/push
+
+
+四、日常提交流程（你只维护 master）
+-------------------------------
+1) 先同步老师：
+   git fetch upstream
+   git merge --ff-only upstream/master
+
+2) 再提交自己代码：
+   git add .
+   git commit -m "lab: xxx"
+   git push origin master
+
+
+五、常见问题速查
+--------------
+1) push 被拒绝（non-fast-forward）
+   先拉再推：
+   git fetch origin
+   git rebase origin/master
+   git push origin master
+
+2) merge --ff-only 失败
+   说明本地 master 历史不是直线（通常是你有本地提交）。
+   处理：
+   git rebase upstream/master
+
+3) 查看提交关系（快速诊断）
+   git log --oneline --graph --decorate --all -n 30
+
+
+六、可选：设置快捷命令（alias）
+---------------------------
+1) 一键同步 upstream -> 本地 master -> origin/master
+   git config --global alias.syncup "!git fetch upstream && git checkout master && git merge --ff-only upstream/master && git push origin master"
+
+2) 使用：
+   git syncup
+
+
+建议执行频率
+----------
+- 每次开始写代码前：先执行一次“同步老师更新”。
+- 每次准备提交前：再执行一次同步，减少冲突。
